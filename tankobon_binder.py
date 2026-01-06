@@ -5,8 +5,9 @@ import threading
 import io
 import sys
 import subprocess
-import requests  # Required for updates
-import json  # <--- ADDED for saving data
+import requests
+import json
+import tkinter as tk  # Required for the Canvas text
 from PIL import Image, ImageEnhance, ImageTk
 import customtkinter as ctk
 from tkinter import filedialog, messagebox
@@ -15,20 +16,16 @@ from tkinter import filedialog, messagebox
 ctk.set_appearance_mode("Dark")
 ctk.set_default_color_theme("dark-blue")
 
-# --- UPDATE CONFIGURATION ---
 REPO_OWNER = "VishwasPG12"
 REPO_NAME = "Tankobon-Binder"
 CURRENT_VERSION = "v1.0.0"
 
-# --- PATH FIX ---
 if getattr(sys, "frozen", False):
     application_path = os.path.dirname(sys.executable)
 else:
     application_path = os.path.dirname(os.path.abspath(__file__))
 
 os.chdir(application_path)
-
-# --- SAVE FILE LOCATION ---
 STATE_FILE = "app_state.json"
 
 
@@ -39,35 +36,32 @@ class ImageUtils:
             return None
         try:
             img = Image.open(path)
-            # Resize (Cover mode)
+            # Resize Logic
             img_ratio = img.width / img.height
-            target_ratio = width / height
+            target_ratio = width / height if height > 0 else 1
             if target_ratio > img_ratio:
                 new_height = int(width / img_ratio)
                 img = img.resize((width, new_height), Image.Resampling.LANCZOS)
             else:
                 new_width = int(height * img_ratio)
                 img = img.resize((new_width, height), Image.Resampling.LANCZOS)
+
             # Crop Center
             left = (img.width - width) / 2
             top = (img.height - height) / 2
             img = img.crop((left, top, left + width, top + height))
+
             # Darken
             enhancer = ImageEnhance.Brightness(img)
             img = enhancer.enhance(darken_factor)
-            return ctk.CTkImage(light_image=img, dark_image=img, size=(width, height))
+            return img
         except Exception:
             return None
 
 
 class ChapterAccordion(ctk.CTkFrame):
-    """
-    A dropdown for a SINGLE chapter.
-    """
-
     def __init__(self, parent, chapter_filename, zip_path, image_list):
         super().__init__(parent, fg_color="transparent")
-
         self.is_expanded = False
         self.has_loaded_content = False
         self.chapter_name = chapter_filename
@@ -75,7 +69,6 @@ class ChapterAccordion(ctk.CTkFrame):
         self.image_list = image_list
         self.open_image_widgets = {}
 
-        # Header Button
         self.toggle_btn = ctk.CTkButton(
             self,
             text=f"▶  {self.chapter_name}",
@@ -88,7 +81,6 @@ class ChapterAccordion(ctk.CTkFrame):
         )
         self.toggle_btn.pack(fill="x", pady=(0, 2))
 
-        # Content Frame
         self.content_frame = ctk.CTkFrame(self, fg_color="#1e1e1e")
 
     def toggle(self):
@@ -98,11 +90,9 @@ class ChapterAccordion(ctk.CTkFrame):
         else:
             self.content_frame.pack(fill="x", padx=10)
             self.toggle_btn.configure(text=f"▼  {self.chapter_name}")
-
             if not self.has_loaded_content:
                 self.load_page_buttons()
                 self.has_loaded_content = True
-
         self.is_expanded = not self.is_expanded
 
     def load_page_buttons(self):
@@ -111,11 +101,9 @@ class ChapterAccordion(ctk.CTkFrame):
                 self.content_frame, text="(No images found)", text_color="gray"
             ).pack(pady=5)
             return
-
         for img_name in self.image_list:
             row_frame = ctk.CTkFrame(self.content_frame, fg_color="transparent")
             row_frame.pack(fill="x", pady=1)
-
             btn = ctk.CTkButton(
                 row_frame,
                 text=f"📄 {os.path.basename(img_name)}",
@@ -134,25 +122,20 @@ class ChapterAccordion(ctk.CTkFrame):
             widget.destroy()
             del self.open_image_widgets[img_path]
             return
-
         try:
             with zipfile.ZipFile(self.zip_path, "r") as z:
                 img_data = z.read(img_path)
-
             pil_image = Image.open(io.BytesIO(img_data))
             w, h = pil_image.size
             aspect = w / h
             target_w = 450
             target_h = int(target_w / aspect)
-
             ctk_img = ctk.CTkImage(
                 light_image=pil_image, dark_image=pil_image, size=(target_w, target_h)
             )
-
             img_label = ctk.CTkLabel(row_frame, text="", image=ctk_img)
             img_label.pack(pady=5)
             self.open_image_widgets[img_path] = img_label
-
         except Exception as e:
             err_label = ctk.CTkLabel(row_frame, text=f"Error: {e}", text_color="red")
             err_label.pack()
@@ -172,207 +155,181 @@ class ModernMangaMerger(ctk.CTk):
         bg_path = os.path.join(
             os.path.dirname(os.path.abspath(__file__)), "Assets", "bg.jpg"
         )
-        img = ImageUtils.load_bg_image(bg_path, w, h, darken_factor=0.3)
-        if img:
-            self.bg_label.configure(image=img)
-            self.bg_label.image = img
+
+        # 1. Clear Canvas
+        self.bg_canvas.delete("all")
+
+        # 2. Draw Image
+        pil_img = ImageUtils.load_bg_image(bg_path, w, h, darken_factor=0.3)
+        if pil_img:
+            self.bg_photo = ImageTk.PhotoImage(pil_img)
+            self.bg_canvas.create_image(0, 0, image=self.bg_photo, anchor="nw")
+
+        # 3. DRAW ALL TEXT LABELS DIRECTLY ON CANVAS (True Transparency)
+
+        # Title
+        self.bg_canvas.create_text(
+            w / 2,
+            40,
+            text="Tankobon Binder",
+            font=("Verdana", 32, "bold"),
+            fill="#5DA5DA",
+        )
+
+        # Settings Labels (Fixed Positions)
+        # We manually position text to match where the input boxes are placed in create_ui
+        self.bg_canvas.create_text(
+            80,
+            100,
+            text="Source Folder:",
+            font=("Segoe UI", 12, "bold"),
+            fill="#E0E0E0",
+            anchor="w",
+        )
+        self.bg_canvas.create_text(
+            80,
+            150,
+            text="Output Prefix:",
+            font=("Segoe UI", 12, "bold"),
+            fill="#E0E0E0",
+            anchor="w",
+        )
+
+        # Auto-Gen Labels
+        self.bg_canvas.create_text(
+            80,
+            210,
+            text="Auto-Generator:",
+            font=("Segoe UI", 14, "bold"),
+            fill="#2CC985",
+            anchor="w",
+        )
 
     def __init__(self):
         super().__init__()
-
-        # Window Setup
-        self.title(f"Manga Volume Merger ({CURRENT_VERSION})")
+        self.title(f"Tankobon Binder ({CURRENT_VERSION})")
         self.geometry("1200x800")
 
-        # --- BACKGROUND IMAGE BLOCK ---
-        self.bg_label = ctk.CTkLabel(self, text="")
-        self.bg_label.place(x=0, y=0, relwidth=1, relheight=1)
-        self.update_bg(1200, 800)
-        self.bind("<Configure>", self.resize_background)
+        # --- CANVAS SYSTEM (Replaces Background Label) ---
+        self.bg_canvas = tk.Canvas(self, highlightthickness=0, bg="#101010")
+        self.bg_canvas.place(x=0, y=0, relwidth=1, relheight=1)
 
-        self.grid_columnconfigure(1, weight=1)
-        self.grid_rowconfigure(3, weight=1)
+        self.bind("<Configure>", self.resize_background)
 
         self.volume_entries = []
         self.active_accordions = []
 
         self.create_ui()
         self.check_for_updates()
-
-        # --- BIND CLOSE EVENT ---
-        # This triggers self.save_state when you click "X"
         self.protocol("WM_DELETE_WINDOW", self.save_state)
-
-        # --- LOAD PREVIOUS SESSION ---
         self.load_state()
 
+        # Initial Draw
+        self.update_bg(1200, 800)
+
     def save_state(self):
-        """Saves current fields and list data to JSON file"""
         state_data = {
             "source_folder": self.source_entry.get(),
             "output_prefix": self.prefix_entry.get(),
             "rows": [],
         }
-
-        # Loop through UI list and save values
-        for row_frame, e_vol, e_ch in self.volume_entries:
+        for row, e_vol, e_ch in self.volume_entries:
             state_data["rows"].append({"vol": e_vol.get(), "ch": e_ch.get()})
-
         try:
             with open(STATE_FILE, "w") as f:
                 json.dump(state_data, f)
         except Exception as e:
             print(f"Failed to save state: {e}")
-
-        # Close application
         self.destroy()
 
     def load_state(self):
-        """Loads data from JSON and restores UI"""
         if not os.path.exists(STATE_FILE):
             return
-
         try:
             with open(STATE_FILE, "r") as f:
                 state_data = json.load(f)
-
-            # 1. Restore Source Folder
             if "source_folder" in state_data:
                 self.source_entry.delete(0, "end")
                 self.source_entry.insert(0, state_data["source_folder"])
-
-            # 2. Restore Prefix
             if "output_prefix" in state_data:
                 self.prefix_entry.delete(0, "end")
                 self.prefix_entry.insert(0, state_data["output_prefix"])
-
-            # 3. Restore Rows
-            # Clear existing logic just in case (though init starts empty)
             self.clear_list()
-
             rows = state_data.get("rows", [])
             for row_data in rows:
                 self.add_row(vol=row_data.get("vol", ""), ch=row_data.get("ch", ""))
-
         except Exception as e:
             print(f"Failed to load state: {e}")
 
     def create_ui(self):
-        # --- HEADER ---
-        self.header_frame = ctk.CTkFrame(self, corner_radius=0, fg_color="transparent")
-        self.header_frame.grid(
-            row=0, column=0, columnspan=2, sticky="ew", padx=20, pady=(20, 10)
-        )
+        # We use .place() for everything now to float it over the canvas
 
-        title = ctk.CTkLabel(
-            self.header_frame,
-            text="Tankobon Binder",
-            # CHANGE FONT HERE: family="Name", size=Number
-            font=ctk.CTkFont(family="Consolas", size=40, weight="bold"),
-        )
-        title.pack(side="left")
-
-        # --- SETTINGS SECTION ---
-        self.settings_frame = ctk.CTkFrame(self)
-        self.settings_frame.grid(
-            row=1, column=0, columnspan=2, sticky="w", padx=20, pady=10
-        )
-        self.settings_frame.grid_columnconfigure(3, weight=1)
-
-        ctk.CTkLabel(self.settings_frame, text="Source Folder:").grid(
-            row=0, column=0, padx=15, pady=15, sticky="w"
-        )
+        # --- INPUTS ---
+        # 1. Source Entry & Browse (Floating)
         self.source_entry = ctk.CTkEntry(
-            self.settings_frame,
-            placeholder_text="Path to folder containing .zip/.cbz files",
-            fg_color="#787674",
-            width=400,
-            height=10,
+            self, width=400, height=30, fg_color="#343638", border_width=0
         )
-        self.source_entry.grid(row=0, column=1, padx=(0, 10), pady=15, sticky="ws")
+        self.source_entry.place(x=190, y=85)  # Coordinates match text in update_bg
 
         btn_browse = ctk.CTkButton(
-            self.settings_frame, text="Browse", width=100, command=self.browse_folder
+            self, text="Browse", width=80, command=self.browse_folder
         )
-        btn_browse.grid(row=0, column=2, padx=15, pady=15)
+        btn_browse.place(x=600, y=85)
 
-        ctk.CTkLabel(self.settings_frame, text="Output Prefix:").grid(
-            row=1, column=0, padx=15, pady=(0, 15), sticky="w"
-        )
+        # 2. Prefix Entry (Floating)
         self.prefix_entry = ctk.CTkEntry(
-            self.settings_frame,
-            placeholder_text="e.g. MangaName_",
-            fg_color="#787674",
-            width=400,
-            height=10,
+            self, width=400, height=30, fg_color="#343638", border_width=0
         )
-        self.prefix_entry.grid(row=1, column=1, padx=(0, 10), pady=(0, 15), sticky="ws")
+        self.prefix_entry.place(x=190, y=135)
 
-        # --- AUTO GENERATE & CONTROLS ---
-        self.controls_frame = ctk.CTkFrame(self, fg_color="transparent")
-        self.controls_frame.grid(
-            row=2, column=0, columnspan=2, sticky="ew", padx=20, pady=0
-        )
+        # --- AUTO GENERATOR ---
+        # We place these floating, no frame container
+        self.start_vol = ctk.CTkEntry(self, width=50, placeholder_text="Start")
+        self.start_vol.place(x=220, y=200)
 
-        self.gen_frame = ctk.CTkFrame(self.controls_frame)
-        self.gen_frame.pack(side="top", fill="x", pady=(0, 10))
+        self.end_vol = ctk.CTkEntry(self, width=50, placeholder_text="End")
+        self.end_vol.place(x=280, y=200)
 
-        ctk.CTkLabel(
-            self.gen_frame, text="Auto-Generator:", font=ctk.CTkFont(weight="bold")
-        ).pack(side="left", padx=15, pady=10)
+        self.start_ch = ctk.CTkEntry(self, width=50, placeholder_text="Ch Start")
+        self.start_ch.place(x=340, y=200)
 
-        self.start_vol = ctk.CTkEntry(
-            self.gen_frame, width=80, placeholder_text="Start Vol"
-        )
-        self.start_vol.pack(side="left", padx=5)
-
-        self.end_vol = ctk.CTkEntry(
-            self.gen_frame, width=80, placeholder_text="End Vol"
-        )
-        self.end_vol.pack(side="left", padx=5)
-
-        self.start_ch = ctk.CTkEntry(
-            self.gen_frame, width=80, placeholder_text="Start Ch"
-        )
-        self.start_ch.pack(side="left", padx=5)
-
-        self.stop_ch = ctk.CTkEntry(
-            self.gen_frame, width=80, placeholder_text="Stop Ch (0)"
-        )
-        self.stop_ch.pack(side="left", padx=5)
+        self.stop_ch = ctk.CTkEntry(self, width=50, placeholder_text="Ch Stop")
+        self.stop_ch.place(x=400, y=200)
         self.stop_ch.insert(0, "0")
 
         btn_gen = ctk.CTkButton(
-            self.gen_frame,
-            text="Generate List",
+            self,
+            text="Generate",
+            width=80,
             command=self.auto_generate,
             fg_color="#2CC985",
             hover_color="#229A65",
         )
-        btn_gen.pack(side="left", padx=15)
+        btn_gen.place(x=470, y=200)
 
-        # --- SPLIT CONTENT AREA ---
-        self.content_area = ctk.CTkFrame(self, fg_color="transparent")
-        self.content_area.grid(
-            row=3, column=0, columnspan=2, sticky="nsew", padx=20, pady=10
+        # --- MAIN CONTENT (List & Preview) ---
+        # These need to be in a grid frame to manage resizing properly
+        self.content_container = ctk.CTkFrame(self, fg_color="transparent")
+        self.content_container.place(
+            relx=0.02, rely=0.35, relwidth=0.96, relheight=0.55
         )
-        self.content_area.grid_columnconfigure(0, weight=4)
-        self.content_area.grid_columnconfigure(1, weight=6)
-        self.content_area.grid_rowconfigure(0, weight=1)
 
-        # LEFT: Volume List
+        self.content_container.grid_columnconfigure(0, weight=4)
+        self.content_container.grid_columnconfigure(1, weight=6)
+        self.content_container.grid_rowconfigure(0, weight=1)
+
+        # Left: Volume List
         self.list_frame = ctk.CTkScrollableFrame(
-            self.content_area, label_text="Volume Definitions"
+            self.content_container, label_text="Volume Definitions"
         )
         self.list_frame.grid(row=0, column=0, sticky="nsew", padx=(0, 10))
 
-        # RIGHT: Preview Panel
-        self.preview_frame = ctk.CTkFrame(self.content_area)
+        # Right: Preview
+        self.preview_frame = ctk.CTkFrame(self.content_container)
         self.preview_frame.grid(row=0, column=1, sticky="nsew")
         self.preview_frame.grid_rowconfigure(1, weight=1)
         self.preview_frame.grid_columnconfigure(0, weight=1)
 
-        # Preview Header
         preview_header_bar = ctk.CTkFrame(
             self.preview_frame, fg_color="#2b2b2b", corner_radius=6
         )
@@ -385,7 +342,6 @@ class ModernMangaMerger(ctk.CTk):
         )
         self.lbl_prev_title.pack(side="left", padx=10, pady=5)
 
-        # Preview Container
         self.preview_container = ctk.CTkScrollableFrame(
             self.preview_frame, fg_color="transparent"
         )
@@ -394,15 +350,13 @@ class ModernMangaMerger(ctk.CTk):
         )
 
         self.lbl_instruction = ctk.CTkLabel(
-            self.preview_container,
-            text="Click the '👁' button on a row\nto load chapters and preview pages.",
-            text_color="gray",
+            self.preview_container, text="Click '👁' to preview.", text_color="gray"
         )
         self.lbl_instruction.pack(pady=20)
 
         # --- FOOTER ---
-        self.footer = ctk.CTkFrame(self, height=60, fg_color="transparent")
-        self.footer.grid(row=4, column=0, columnspan=2, sticky="ew", padx=20, pady=20)
+        self.footer = ctk.CTkFrame(self, height=50, fg_color="transparent")
+        self.footer.place(relx=0.02, rely=0.92, relwidth=0.96)
 
         btn_add = ctk.CTkButton(
             self.footer, text="+ Add Row", command=self.add_row, width=120
@@ -438,19 +392,16 @@ class ModernMangaMerger(ctk.CTk):
     def add_row(self, vol="", ch=""):
         row = ctk.CTkFrame(self.list_frame)
         row.pack(fill="x", pady=2)
-
         ctk.CTkLabel(row, text="Vol:").pack(side="left", padx=(5, 2))
         e_vol = ctk.CTkEntry(row, width=50)
         e_vol.pack(side="left", pady=5)
         if vol:
             e_vol.insert(0, str(vol))
-
         ctk.CTkLabel(row, text="Start:").pack(side="left", padx=(10, 2))
         e_ch = ctk.CTkEntry(row, width=50)
         e_ch.pack(side="left", pady=5)
         if ch:
             e_ch.insert(0, str(ch))
-
         btn_del = ctk.CTkButton(
             row,
             text="×",
@@ -461,7 +412,6 @@ class ModernMangaMerger(ctk.CTk):
             command=lambda: self.delete_row(row),
         )
         btn_del.pack(side="right", padx=5)
-
         btn_prev = ctk.CTkButton(
             row,
             text="👁",
@@ -472,7 +422,6 @@ class ModernMangaMerger(ctk.CTk):
             command=lambda: self.load_preview(e_vol.get(), e_ch.get()),
         )
         btn_prev.pack(side="right", padx=5)
-
         self.volume_entries.append((row, e_vol, e_ch))
 
     def delete_row(self, row_widget):
@@ -500,7 +449,6 @@ class ModernMangaMerger(ctk.CTk):
         except ValueError:
             messagebox.showerror("Error", "Please enter valid integers.")
 
-    # --- PREVIEW LOGIC ---
     def clear_previews(self):
         for widget in self.preview_container.winfo_children():
             widget.destroy()
@@ -518,17 +466,14 @@ class ModernMangaMerger(ctk.CTk):
     def _scan_and_build_preview(self, vol_str, start_ch_str):
         source = self.source_entry.get()
         prefix = self.prefix_entry.get()
-
         if not source or not os.path.exists(source):
             return
-
         try:
             target_vol = int(vol_str)
             target_start = int(start_ch_str)
         except ValueError:
             return
 
-        # 1. Determine Limits
         vol_defs = {}
         for _, e_v, e_c in self.volume_entries:
             try:
@@ -551,23 +496,18 @@ class ModernMangaMerger(ctk.CTk):
         except ValueError:
             limit = 999999
 
-        # 2. Find Chapters
         all_files = [
             f for f in os.listdir(source) if f.lower().endswith((".zip", ".cbz"))
         ]
         matching_files = []
-
         for f in all_files:
             if prefix and f.startswith(prefix):
                 continue
-
             c_num = self.get_chapter_number(f)
             if c_num >= target_start and c_num < limit:
                 matching_files.append(f)
-
         matching_files.sort(key=self.get_chapter_number)
 
-        # 3. Read structure
         preview_data = []
         if not matching_files:
             self.after(0, lambda: self._show_no_files_msg(target_vol))
@@ -586,7 +526,6 @@ class ModernMangaMerger(ctk.CTk):
                     pages.sort()
             except:
                 pass
-
             preview_data.append({"name": cbz, "path": full_path, "pages": pages})
 
         self.after(0, lambda: self._build_accordions(target_vol, preview_data))
@@ -599,10 +538,8 @@ class ModernMangaMerger(ctk.CTk):
 
     def _build_accordions(self, vol_num, data):
         self.lbl_prev_title.configure(text=f" VOLUME {vol_num} CONTENT ")
-
         if not data:
             return
-
         for chap_data in data:
             accordion = ChapterAccordion(
                 self.preview_container,
@@ -613,21 +550,18 @@ class ModernMangaMerger(ctk.CTk):
             accordion.pack(fill="x", pady=2)
             self.active_accordions.append(accordion)
 
-    # --- MAIN MERGE LOGIC ---
     def start_process_thread(self):
         threading.Thread(target=self.run_merger, daemon=True).start()
 
     def run_merger(self):
         source = self.source_entry.get()
         prefix = self.prefix_entry.get()
-
         if not source or not os.path.exists(source):
             messagebox.showerror("Error", "Invalid Source Folder")
             return
         if not self.volume_entries:
             messagebox.showerror("Error", "No volumes defined")
             return
-
         self.btn_run.configure(state="disabled", text="Processing...")
 
         try:
@@ -642,7 +576,6 @@ class ModernMangaMerger(ctk.CTk):
                 vol_defs[int(e_v.get())] = int(e_c.get())
             except:
                 continue
-
         sorted_vols = sorted(vol_defs.keys())
         all_files = [
             f for f in os.listdir(source) if f.lower().endswith((".zip", ".cbz"))
@@ -659,13 +592,11 @@ class ModernMangaMerger(ctk.CTk):
             for f in all_files:
                 if prefix and f.startswith(prefix):
                     continue
-
                 c_num = self.get_chapter_number(f)
                 if stop_limit > 0 and c_num >= stop_limit:
                     continue
                 if c_num >= start_c and c_num < end_c:
                     target_files.append(f)
-
             if target_files:
                 self.create_cbz(source, prefix, vol_num, target_files)
 
@@ -684,7 +615,6 @@ class ModernMangaMerger(ctk.CTk):
     def create_cbz(self, folder, prefix, vol, files):
         out_name = f"{prefix}{vol:02d}.cbz"
         out_path = os.path.join(folder, out_name)
-
         with zipfile.ZipFile(out_path, "w", zipfile.ZIP_STORED) as z_out:
             files.sort(key=self.get_chapter_number)
             for f in files:
@@ -698,21 +628,15 @@ class ModernMangaMerger(ctk.CTk):
                         ]
                         imgs.sort()
                         c_num = self.get_chapter_number(f)
-                        for img in imgs:
+                        for idx, img in enumerate(imgs, 1):
                             data = z_in.read(img)
-                            new_name = (
-                                f"v{vol:02d}_c{c_num:06.1f}_{os.path.basename(img)}"
-                            )
+                            ext = os.path.splitext(img)[1]
+                            new_name = f"v{vol:02d}_c{c_num:06.1f}_{idx:02d}{ext}"
                             z_out.writestr(new_name, data)
                 except:
                     pass
 
-    # --- AUTO-UPDATE LOGIC ---
     def check_for_updates(self):
-        """
-        Checks the GitHub repository for a newer release.
-        If found, prompts the user to download and update.
-        """
         API_URL = (
             f"https://api.github.com/repos/{REPO_OWNER}/{REPO_NAME}/releases/latest"
         )
@@ -723,8 +647,6 @@ class ModernMangaMerger(ctk.CTk):
                 if response.status_code == 200:
                     latest_data = response.json()
                     latest_tag = latest_data["tag_name"]
-
-                    # Simple string comparison (works for v1.0.0 vs v1.0.1)
                     if latest_tag > CURRENT_VERSION:
                         self.after(
                             0,
@@ -732,63 +654,38 @@ class ModernMangaMerger(ctk.CTk):
                                 latest_tag, latest_data["assets"]
                             ),
                         )
-                else:
-                    print(f"Update check failed: {response.status_code}")
-            except Exception as e:
-                print(f"Update check error: {e}")
+            except Exception:
+                pass
 
         threading.Thread(target=_update_thread, daemon=True).start()
 
     def _prompt_update(self, new_version, assets):
-        """
-        Ask the user if they want to update.
-        """
         msg = f"A new version ({new_version}) is available!\n\nDo you want to download and install it now?"
         if messagebox.askyesno("Update Available", msg):
-            # Find the .exe asset
             download_url = None
             for asset in assets:
                 if asset["name"].endswith(".exe"):
                     download_url = asset["browser_download_url"]
                     break
-
             if download_url:
                 self._download_and_install(download_url, new_version)
-            else:
-                messagebox.showerror(
-                    "Error",
-                    "Could not find a downloadable executable file in the release.",
-                )
 
     def _download_and_install(self, url, version):
-        """
-        Downloads the new .exe and replaces the old one.
-        """
         try:
             self.btn_run.configure(state="disabled", text="Downloading Update...")
-
-            # 1. Download the file
             response = requests.get(url, stream=True)
             new_filename = f"Tankobon_Binder_{version}.exe"
-
             with open(new_filename, "wb") as f:
                 for chunk in response.iter_content(chunk_size=8192):
                     f.write(chunk)
-
-            # 2. Notify and Exit
             messagebox.showinfo(
                 "Download Complete",
                 f"Update downloaded successfully as:\n{new_filename}\n\nPlease close this app and run the new file.",
             )
-
-            # Open folder to show the new file
             subprocess.Popen(f'explorer /select,"{os.path.abspath(new_filename)}"')
-            self.destroy()  # Close current app
-
+            self.destroy()
         except Exception as e:
-            messagebox.showerror(
-                "Update Failed", f"An error occurred during download:\n{e}"
-            )
+            messagebox.showerror("Update Failed", f"Error:\n{e}")
             self.btn_run.configure(state="normal", text="▶ RUN MERGER")
 
 
