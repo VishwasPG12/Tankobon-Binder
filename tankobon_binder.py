@@ -6,7 +6,8 @@ import io
 import sys
 import subprocess
 import requests  # Required for updates
-from PIL import Image
+import json  # <--- ADDED for saving data
+from PIL import Image, ImageEnhance, ImageTk
 import customtkinter as ctk
 from tkinter import filedialog, messagebox
 
@@ -17,13 +18,51 @@ ctk.set_default_color_theme("dark-blue")
 # --- UPDATE CONFIGURATION ---
 REPO_OWNER = "VishwasPG12"
 REPO_NAME = "Tankobon-Binder"
-CURRENT_VERSION = "v1.0.0"  # CHANGE THIS when you release a new version (e.g., v1.0.1)
+CURRENT_VERSION = "v1.0.0"
+
+# --- PATH FIX ---
+if getattr(sys, "frozen", False):
+    application_path = os.path.dirname(sys.executable)
+else:
+    application_path = os.path.dirname(os.path.abspath(__file__))
+
+os.chdir(application_path)
+
+# --- SAVE FILE LOCATION ---
+STATE_FILE = "app_state.json"
+
+
+class ImageUtils:
+    @staticmethod
+    def load_bg_image(path, width, height, darken_factor=0.3):
+        if not os.path.exists(path):
+            return None
+        try:
+            img = Image.open(path)
+            # Resize (Cover mode)
+            img_ratio = img.width / img.height
+            target_ratio = width / height
+            if target_ratio > img_ratio:
+                new_height = int(width / img_ratio)
+                img = img.resize((width, new_height), Image.Resampling.LANCZOS)
+            else:
+                new_width = int(height * img_ratio)
+                img = img.resize((new_width, height), Image.Resampling.LANCZOS)
+            # Crop Center
+            left = (img.width - width) / 2
+            top = (img.height - height) / 2
+            img = img.crop((left, top, left + width, top + height))
+            # Darken
+            enhancer = ImageEnhance.Brightness(img)
+            img = enhancer.enhance(darken_factor)
+            return ctk.CTkImage(light_image=img, dark_image=img, size=(width, height))
+        except Exception:
+            return None
 
 
 class ChapterAccordion(ctk.CTkFrame):
     """
     A dropdown for a SINGLE chapter.
-    Contains rows of Page Buttons.
     """
 
     def __init__(self, parent, chapter_filename, zip_path, image_list):
@@ -34,11 +73,9 @@ class ChapterAccordion(ctk.CTkFrame):
         self.chapter_name = chapter_filename
         self.zip_path = zip_path
         self.image_list = image_list
-
-        # Track active images to toggle them {page_name: widget}
         self.open_image_widgets = {}
 
-        # 1. Header Button
+        # Header Button
         self.toggle_btn = ctk.CTkButton(
             self,
             text=f"▶  {self.chapter_name}",
@@ -51,7 +88,7 @@ class ChapterAccordion(ctk.CTkFrame):
         )
         self.toggle_btn.pack(fill="x", pady=(0, 2))
 
-        # 2. Content Frame (Hidden initially)
+        # Content Frame
         self.content_frame = ctk.CTkFrame(self, fg_color="#1e1e1e")
 
     def toggle(self):
@@ -75,7 +112,6 @@ class ChapterAccordion(ctk.CTkFrame):
             ).pack(pady=5)
             return
 
-        # Create a "Row Frame" for each page
         for img_name in self.image_list:
             row_frame = ctk.CTkFrame(self.content_frame, fg_color="transparent")
             row_frame.pack(fill="x", pady=1)
@@ -83,7 +119,6 @@ class ChapterAccordion(ctk.CTkFrame):
             btn = ctk.CTkButton(
                 row_frame,
                 text=f"📄 {os.path.basename(img_name)}",
-                # Pass the row_frame so we know where to put the image
                 command=lambda r=row_frame, i=img_name: self.toggle_image_inline(r, i),
                 fg_color="transparent",
                 hover_color="#333333",
@@ -94,23 +129,17 @@ class ChapterAccordion(ctk.CTkFrame):
             btn.pack(fill="x", padx=5)
 
     def toggle_image_inline(self, row_frame, img_path):
-        # 1. Check if image is already open for this path
         if img_path in self.open_image_widgets:
-            # CLOSE IT
             widget = self.open_image_widgets[img_path]
             widget.destroy()
             del self.open_image_widgets[img_path]
             return
 
-        # 2. OPEN IT
         try:
-            # Read image from zip
             with zipfile.ZipFile(self.zip_path, "r") as z:
                 img_data = z.read(img_path)
 
             pil_image = Image.open(io.BytesIO(img_data))
-
-            # Resize for preview (Max width 450 to fit nicely)
             w, h = pil_image.size
             aspect = w / h
             target_w = 450
@@ -120,11 +149,8 @@ class ChapterAccordion(ctk.CTkFrame):
                 light_image=pil_image, dark_image=pil_image, size=(target_w, target_h)
             )
 
-            # Create the Label containing the image
             img_label = ctk.CTkLabel(row_frame, text="", image=ctk_img)
             img_label.pack(pady=5)
-
-            # Track it so we can close it later
             self.open_image_widgets[img_path] = img_label
 
         except Exception as e:
@@ -134,12 +160,36 @@ class ChapterAccordion(ctk.CTkFrame):
 
 
 class ModernMangaMerger(ctk.CTk):
+    def resize_background(self, event):
+        if event.widget == self:
+            if hasattr(self, "resize_timer") and self.resize_timer:
+                self.after_cancel(self.resize_timer)
+            self.resize_timer = self.after(
+                100, lambda: self.update_bg(event.width, event.height)
+            )
+
+    def update_bg(self, w, h):
+        bg_path = os.path.join(
+            os.path.dirname(os.path.abspath(__file__)), "Assets", "bg.jpg"
+        )
+        img = ImageUtils.load_bg_image(bg_path, w, h, darken_factor=0.3)
+        if img:
+            self.bg_label.configure(image=img)
+            self.bg_label.image = img
+
     def __init__(self):
         super().__init__()
 
         # Window Setup
-        self.title(f"Manga Volume Merger ({CURRENT_VERSION})")  # Show version in title
+        self.title(f"Manga Volume Merger ({CURRENT_VERSION})")
         self.geometry("1200x800")
+
+        # --- BACKGROUND IMAGE BLOCK ---
+        self.bg_label = ctk.CTkLabel(self, text="")
+        self.bg_label.place(x=0, y=0, relwidth=1, relheight=1)
+        self.update_bg(1200, 800)
+        self.bind("<Configure>", self.resize_background)
+
         self.grid_columnconfigure(1, weight=1)
         self.grid_rowconfigure(3, weight=1)
 
@@ -147,9 +197,65 @@ class ModernMangaMerger(ctk.CTk):
         self.active_accordions = []
 
         self.create_ui()
-
-        # --- TRIGGER AUTO UPDATE CHECK ---
         self.check_for_updates()
+
+        # --- BIND CLOSE EVENT ---
+        # This triggers self.save_state when you click "X"
+        self.protocol("WM_DELETE_WINDOW", self.save_state)
+
+        # --- LOAD PREVIOUS SESSION ---
+        self.load_state()
+
+    def save_state(self):
+        """Saves current fields and list data to JSON file"""
+        state_data = {
+            "source_folder": self.source_entry.get(),
+            "output_prefix": self.prefix_entry.get(),
+            "rows": [],
+        }
+
+        # Loop through UI list and save values
+        for row_frame, e_vol, e_ch in self.volume_entries:
+            state_data["rows"].append({"vol": e_vol.get(), "ch": e_ch.get()})
+
+        try:
+            with open(STATE_FILE, "w") as f:
+                json.dump(state_data, f)
+        except Exception as e:
+            print(f"Failed to save state: {e}")
+
+        # Close application
+        self.destroy()
+
+    def load_state(self):
+        """Loads data from JSON and restores UI"""
+        if not os.path.exists(STATE_FILE):
+            return
+
+        try:
+            with open(STATE_FILE, "r") as f:
+                state_data = json.load(f)
+
+            # 1. Restore Source Folder
+            if "source_folder" in state_data:
+                self.source_entry.delete(0, "end")
+                self.source_entry.insert(0, state_data["source_folder"])
+
+            # 2. Restore Prefix
+            if "output_prefix" in state_data:
+                self.prefix_entry.delete(0, "end")
+                self.prefix_entry.insert(0, state_data["output_prefix"])
+
+            # 3. Restore Rows
+            # Clear existing logic just in case (though init starts empty)
+            self.clear_list()
+
+            rows = state_data.get("rows", [])
+            for row_data in rows:
+                self.add_row(vol=row_data.get("vol", ""), ch=row_data.get("ch", ""))
+
+        except Exception as e:
+            print(f"Failed to load state: {e}")
 
     def create_ui(self):
         # --- HEADER ---
@@ -160,17 +266,18 @@ class ModernMangaMerger(ctk.CTk):
 
         title = ctk.CTkLabel(
             self.header_frame,
-            text="Manga Volume Merger",
-            font=ctk.CTkFont(size=24, weight="bold"),
+            text="Tankobon Binder",
+            # CHANGE FONT HERE: family="Name", size=Number
+            font=ctk.CTkFont(family="Consolas", size=40, weight="bold"),
         )
         title.pack(side="left")
 
         # --- SETTINGS SECTION ---
         self.settings_frame = ctk.CTkFrame(self)
         self.settings_frame.grid(
-            row=1, column=0, columnspan=2, sticky="ew", padx=20, pady=10
+            row=1, column=0, columnspan=2, sticky="w", padx=20, pady=10
         )
-        self.settings_frame.grid_columnconfigure(1, weight=1)
+        self.settings_frame.grid_columnconfigure(3, weight=1)
 
         ctk.CTkLabel(self.settings_frame, text="Source Folder:").grid(
             row=0, column=0, padx=15, pady=15, sticky="w"
@@ -178,8 +285,11 @@ class ModernMangaMerger(ctk.CTk):
         self.source_entry = ctk.CTkEntry(
             self.settings_frame,
             placeholder_text="Path to folder containing .zip/.cbz files",
+            fg_color="#787674",
+            width=400,
+            height=10,
         )
-        self.source_entry.grid(row=0, column=1, padx=(0, 10), pady=15, sticky="ew")
+        self.source_entry.grid(row=0, column=1, padx=(0, 10), pady=15, sticky="ws")
 
         btn_browse = ctk.CTkButton(
             self.settings_frame, text="Browse", width=100, command=self.browse_folder
@@ -190,14 +300,18 @@ class ModernMangaMerger(ctk.CTk):
             row=1, column=0, padx=15, pady=(0, 15), sticky="w"
         )
         self.prefix_entry = ctk.CTkEntry(
-            self.settings_frame, placeholder_text="e.g. MangaName_"
+            self.settings_frame,
+            placeholder_text="e.g. MangaName_",
+            fg_color="#787674",
+            width=400,
+            height=10,
         )
-        self.prefix_entry.grid(row=1, column=1, padx=(0, 10), pady=(0, 15), sticky="ew")
+        self.prefix_entry.grid(row=1, column=1, padx=(0, 10), pady=(0, 15), sticky="ws")
 
         # --- AUTO GENERATE & CONTROLS ---
         self.controls_frame = ctk.CTkFrame(self, fg_color="transparent")
         self.controls_frame.grid(
-            row=2, column=0, columnspan=2, sticky="ew", padx=20, pady=5
+            row=2, column=0, columnspan=2, sticky="ew", padx=20, pady=0
         )
 
         self.gen_frame = ctk.CTkFrame(self.controls_frame)
