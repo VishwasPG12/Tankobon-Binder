@@ -10,3 +10,5 @@ __pycache__/
 # Local Environment
 .venv/
 env/
+
+app_state.jason
